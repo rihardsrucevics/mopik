@@ -6,23 +6,12 @@ import { ChatMessageSchema, RidePlanSchema, applyAnyAnswer, isAnyAnswer, lastAss
 import { estimateTransit, lookupPlace } from "@/lib/chat/photon";
 import { describeInfeasible, estimateLegs, exceedsBudget } from "@/lib/chat/feasibility";
 import { plannedAvgSpeedKmh } from "@/lib/routing/speed";
+import { ChatOutputSchema, type ChatPlanSchema } from "@/lib/chat/chat-output";
 
 export const maxDuration = 60;
 const RequestSchema = z.object({
   messages: z.array(ChatMessageSchema).min(1).max(40),
   plan: RidePlanSchema.nullable().optional(),
-});
-const OutputSchema = z.object({
-  plan: RidePlanSchema,
-  language: z.enum(["lv", "en"]),
-  clarification: z.string().nullable(),
-  /**
-   * The rider's goal in one plain sentence, in their language, without a
-   * "Got it" prefix — e.g. "no Rīgas līdz Baldones mežiem, tur meža aplis pa
-   * takām, un atpakaļ Rīgā". Shown back so a misreading is caught before a
-   * map is drawn, not after.
-   */
-  understanding: z.string().max(300),
 });
 const SYSTEM = `You help plan a motorcycle ride in Latvia/Baltics. Extract the FULL current ride plan from the conversation and previous plan. Later user corrections replace earlier constraints; otherwise preserve them. Return structured data, not coordinates. Place names must be nominative with correct diacritics (Kekava -> Ķekava, Baldone -> Baldone).
 PLACE NAMES ARE THE PLACE'S OWN NAME, AS OSM KNOWS IT — never a translation or an exonym, whatever language the rider writes in. The rider's "Komo ezers" is startPlace "Como"; "Milāna" is "Milano", "Roma" is "Roma", "Varšava" is "Warszawa", "Minhene" is "München". Latvian places keep their Latvian names (Rīga stays Rīga, Cēsis stays Cēsis) because that IS their own name. Drop a descriptive word the name does not contain ("Komo ezers" -> "Como", "Baldones meži" -> "Baldone"). A translated name does not geocode: "Komo ezers" resolves to a street in Latgale, 800 km from Italy, and the ride is planned there instead.
@@ -40,8 +29,11 @@ Avoiding repeated roads and returning by other trails is supported as an optimiz
 NEVER ASK THE SAME QUESTION TWICE. If an answer cannot be placed, the next turn must not repeat the sentence: offer the concrete choices instead — "Nosauc vietu, vai saki “vienalga” — tad izvēlēšos pa TET ~100 km no Komo" / "Name a place, or say “anywhere” — then I will choose, ~100 km along the TET from Como".
 If user asks to exclude a specific road/area or edit a precise map segment, this version cannot enforce that: retain other facts and use clarification to explain and ask for a representable alternative. Never silently drop such a request. Do not answer unrelated questions; keep conversation on the ride. language follows the user's language (lv or en).`;
 
-function normalizePlan(extracted: RidePlan, previous: RidePlan | null, latest: string): RidePlan {
-  const plan = structuredClone(extracted);
+function normalizePlan(extracted: z.infer<typeof ChatPlanSchema>, previous: RidePlan | null, latest: string): RidePlan {
+  const plan: RidePlan = structuredClone(extracted);
+  // The model never writes map geometry (lib/chat/chat-output.ts): stretches
+  // the rider excluded on the map stay excluded across chat turns.
+  if (previous?.avoid) plan.avoid = previous.avoid;
   const lower = latest.toLocaleLowerCase("lv");
   if (!previous) {
     if (plan.difficulty === "unknown") plan.difficulty = "adventure";
@@ -208,7 +200,7 @@ export async function POST(req: Request) {
       messages: [{ role: "user", content: JSON.stringify({ previousPlan: body.data.plan ?? null, conversation: body.data.messages }) }],
       // The first message carries the whole idea; reading it well is worth
       // a few seconds. Corrections are small and stay quick.
-      output_config: { effort: body.data.plan ? "low" : "medium", format: zodOutputFormat(OutputSchema) },
+      output_config: { effort: body.data.plan ? "low" : "medium", format: zodOutputFormat(ChatOutputSchema) },
     });
     if (!result.parsed_output) throw new Error("No structured plan returned");
     const { language, clarification, understanding } = result.parsed_output;
