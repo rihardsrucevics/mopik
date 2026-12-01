@@ -178,8 +178,13 @@ function distanceKm(home: { lat: number; lon: number }, [lon, lat]: [number, num
  * name is a deliberate answer, so it is kept however far away; ranking still
  * puts it after anything near with the same standing.
  */
-/** 1 for a hit kept only because its name is exact (beyond `FAR_KM`). */
-const far = (x: { distanceKm: number }) => (x.distanceKm > FAR_KM ? 1 : 0);
+/**
+ * Beyond this an exact name is ranked as "far away": prominence and a
+ * size-and-distance weighing instead of size first. 1000 km keeps every
+ * Baltic and Polish search, and a Munich-biased "Neustadt", on the old order.
+ */
+const NEAR_EXACT_KM = 1000;
+const farExact = (x: { distanceKm: number }) => (x.distanceKm > NEAR_EXACT_KM ? 1 : 0);
 /** Ranking among far exact names: settlement size, less one step per 1000 km. */
 const farScore = (x: { rank: number; distanceKm: number }) => x.rank - x.distanceKm / 1000;
 
@@ -268,7 +273,39 @@ export async function searchPlacesDetailed(q: string, home = DEFAULT_HOME, opts:
 
   const answer = await photonFeatures(url, opts);
   if (answer.status !== "ok") return { places: [], status: answer.status };
-  const features = answer.features;
+  let features = answer.features;
+
+  // Exact names nobody near the bias point carries — a rider in Latvia
+  // planning the Canaries types "Corralejo" and every hit within 1000 km is
+  // missing, while eight hamlets and localities in mainland Spain sit nearer
+  // than Fuerteventura's town (OSM tags it a suburb of La Oliva, so by rank it
+  // lost to them too, even searched from the island itself). In that case ask
+  // Photon once more without a bias point: unbiased, it orders by its own
+  // importance, and its top exact names are the places people mean. Only
+  // then, so an ordinary Latvian search still costs one request.
+  // Position in Photon's unbiased order, for its top exact names only.
+  const prominent = new Map<string, number>();
+  // "Near" counts any name that starts with what was typed, not only an exact
+  // one: the picker searches as the rider types, and "Sigul" must not cost a
+  // second request because Sigulda is not spelled "Sigul" yet.
+  const nearExact = features.some((f) => {
+    const name = f.properties.name ?? "";
+    return name && fold(name).startsWith(fold(query)) && distanceKm(home, f.geometry.coordinates) <= NEAR_EXACT_KM;
+  });
+  // An empty biased answer stays empty unbiased (the bias only reorders).
+  if (!nearExact && features.length) {
+    const wide = new URL(PHOTON);
+    wide.searchParams.set("q", query);
+    wide.searchParams.set("limit", "10");
+    const unbiased = await photonFeatures(wide, opts);
+    if (unbiased.status === "ok") {
+      unbiased.features
+        .filter((f) => fold(f.properties.name ?? "") === fold(query))
+        .slice(0, 3)
+        .forEach((f, i) => prominent.set(`${f.geometry.coordinates[1].toFixed(3)},${f.geometry.coordinates[0].toFixed(3)}`, i));
+      features = [...features, ...unbiased.features];
+    }
+  }
 
   const seen = new Set<string>();
   const places: PlaceSuggestion[] = features
@@ -302,6 +339,7 @@ export async function searchPlacesDetailed(q: string, home = DEFAULT_HOME, opts:
         kind: kind.kind,
         group: kind.group, rank: RANK[q.osm_value ?? ""] ?? 0, distanceKm: distanceKm(home, f.geometry.coordinates),
         exact: fold(name) === fold(query) ? 0 : 1,
+        prominent: prominent.get(`${f.geometry.coordinates[1].toFixed(3)},${f.geometry.coordinates[0].toFixed(3)}`) ?? 99,
       }];
     })
     // Settlements first, then addresses, stops and landmarks; Latvia before
@@ -316,14 +354,18 @@ export async function searchPlacesDetailed(q: string, home = DEFAULT_HOME, opts:
     // returned eight fuzzy hamlets — Veclodiņi, Vecaudēni… — and the
     // farmstead actually called Veclodēni fell off the end of the list.
     //
-    // Beyond `FAR_KM` (only exact names get there, see `withinReach`) size and
-    // distance are weighed together, one rank step per 1000 km (2026-12-01).
-    // Rank alone put Lanzarote's Playa Blanca — a suburb — behind eight
-    // villages in the Americas; distance alone put two hamlets called
-    // Arrecife in mainland Spain before the island's capital. Weighed, both
-    // lead with Lanzarote.
-    .sort((a, b) => a.exact - b.exact || far(a) - far(b) || a.group - b.group
-      || (far(a) ? farScore(b) - farScore(a) : b.rank - a.rank || a.distanceKm - b.distanceKm))
+    // Exact names more than `NEAR_EXACT_KM` away (2026-12-01, the Canary
+    // Islands from Latvia) come after the near ones, and among themselves
+    // Photon's own prominence leads, then size and distance weighed together
+    // — one rank step per 1000 km. Rank alone put Lanzarote's Playa Blanca
+    // (a suburb) behind eight villages in the Americas; distance alone put
+    // two hamlets called Arrecife in mainland Spain before the island's
+    // capital; neither found Fuerteventura's Corralejo at all.
+    .sort((a, b) => a.exact - b.exact || a.group - b.group
+      || (a.exact === 0 ? farExact(a) - farExact(b) : 0)
+      || (a.exact === 0 && farExact(a)
+        ? a.prominent - b.prominent || farScore(b) - farScore(a)
+        : b.rank - a.rank || a.distanceKm - b.distanceKm))
     .filter((x) => {
       const k = `${x.label}|${x.lat.toFixed(4)}|${x.lon.toFixed(4)}`;
       if (seen.has(k)) return false;

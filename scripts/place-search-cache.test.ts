@@ -91,12 +91,12 @@ test("a genuine empty answer is cached only briefly", async () => {
   let clock = 5_000_000;
   const now = () => clock;
   const net = photon([answer([]), answer([SIGULDA])]);
-  assert.deepEqual(await searchPlacesDetailed("Siguldx", undefined, { fetcher: net.fetcher, now }), { places: [], status: "ok" });
+  assert.deepEqual(await searchPlacesDetailed("Sigulda", undefined, { fetcher: net.fetcher, now }), { places: [], status: "ok" });
   clock += EMPTY_TTL_MS - 1;
-  await searchPlacesDetailed("Siguldx", undefined, { fetcher: net.fetcher, now });
+  await searchPlacesDetailed("Sigulda", undefined, { fetcher: net.fetcher, now });
   assert.equal(net.calls(), 1, "kept for a moment");
   clock += 2;
-  const later = await searchPlacesDetailed("Siguldx", undefined, { fetcher: net.fetcher, now });
+  const later = await searchPlacesDetailed("Sigulda", undefined, { fetcher: net.fetcher, now });
   assert.equal(net.calls(), 2, "expired");
   assert.equal(later.places.length, 1);
   assert.ok(EMPTY_TTL_MS <= 60_000 && EMPTY_TTL_MS < CACHE_TTL_MS);
