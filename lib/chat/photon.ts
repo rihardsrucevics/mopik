@@ -180,6 +180,8 @@ function distanceKm(home: { lat: number; lon: number }, [lon, lat]: [number, num
  */
 /** 1 for a hit kept only because its name is exact (beyond `FAR_KM`). */
 const far = (x: { distanceKm: number }) => (x.distanceKm > FAR_KM ? 1 : 0);
+/** Ranking among far exact names: settlement size, less one step per 1000 km. */
+const farScore = (x: { rank: number; distanceKm: number }) => x.rank - x.distanceKm / 1000;
 
 export function withinReach(home: { lat: number; lon: number }, f: { geometry: { coordinates: [number, number] }; properties: { name?: string; street?: string } }, query: string): boolean {
   if (distanceKm(home, f.geometry.coordinates) <= FAR_KM) return true;
@@ -314,12 +316,14 @@ export async function searchPlacesDetailed(q: string, home = DEFAULT_HOME, opts:
     // returned eight fuzzy hamlets — Veclodiņi, Vecaudēni… — and the
     // farmstead actually called Veclodēni fell off the end of the list.
     //
-    // Beyond `FAR_KM` (only exact names get there, see `withinReach`) the
-    // nearest comes first instead (2026-12-01): every "Playa Blanca" in the
-    // world is an exact match, and by rank Lanzarote's — a suburb — lost to
-    // eight villages in Cuba, Mexico and Colombia and fell off the list.
+    // Beyond `FAR_KM` (only exact names get there, see `withinReach`) size and
+    // distance are weighed together, one rank step per 1000 km (2026-12-01).
+    // Rank alone put Lanzarote's Playa Blanca — a suburb — behind eight
+    // villages in the Americas; distance alone put two hamlets called
+    // Arrecife in mainland Spain before the island's capital. Weighed, both
+    // lead with Lanzarote.
     .sort((a, b) => a.exact - b.exact || far(a) - far(b) || a.group - b.group
-      || (far(a) ? a.distanceKm - b.distanceKm : b.rank - a.rank || a.distanceKm - b.distanceKm))
+      || (far(a) ? farScore(b) - farScore(a) : b.rank - a.rank || a.distanceKm - b.distanceKm))
     .filter((x) => {
       const k = `${x.label}|${x.lat.toFixed(4)}|${x.lon.toFixed(4)}`;
       if (seen.has(k)) return false;
