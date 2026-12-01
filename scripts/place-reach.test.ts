@@ -35,3 +35,12 @@ test("far exact names are ordered by distance: Lanzarote's Playa Blanca before e
   assert.ok(places.length, "nothing came back");
   assert.equal(places[0].lat, 28.86, `led with ${places[0].label}`);
 });
+
+test("weighed, not by distance alone: Lanzarote's Arrecife (a town) before two hamlets in mainland Spain", async () => {
+  clearPlaceCache();
+  const f = (lon: number, lat: number, value: string, city: string) => ({ geometry: { coordinates: [lon, lat] }, properties: { name: "Arrecife", osm_key: "place", osm_value: value, city } });
+  const features = [f(-2.41, 38.49, "hamlet", "Riópar"), f(-5.25, 38.43, "hamlet", "Hinojosa del Duque"), f(-13.55, 28.96, "town", "Arrecife"), f(-71.82, 18.1, "town", "Anse-à-Pitres")];
+  const fetcher = (async () => new Response(JSON.stringify({ features }), { status: 200 })) as typeof fetch;
+  const { places } = await searchPlacesDetailed("Arrecife", riga, { fetcher });
+  assert.equal(places[0].lat, 28.96, `led with ${places[0].label}`);
+});
