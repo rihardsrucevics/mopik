@@ -19,3 +19,19 @@ test("far namesakes a case form drags in stay out", () => {
 test("anything named within reach is kept, as before", () => {
   assert.equal(withinReach(riga, hit("Telise", 23.45, 59.06), "Teguise"), true);
 });
+
+import { clearPlaceCache, searchPlacesDetailed } from "../lib/chat/photon";
+
+test("far exact names are ordered by distance: Lanzarote's Playa Blanca before eight villages in the Americas", async () => {
+  clearPlaceCache();
+  const f = (lon: number, lat: number, value: string, city: string) => ({ geometry: { coordinates: [lon, lat] }, properties: { name: "Playa Blanca", osm_key: "place", osm_value: value, city } });
+  const features = [
+    f(-76.01, 21.08, "village", "Rafael Freyre"), f(-114.87, 31.08, "village", "San Felipe"), f(-64.33, 10.39, "village", "Ayacucho"),
+    f(-74.24, 11.22, "village", "Santa Marta"), f(-75.76, 9.41, "village", "Bolívar"), f(-78.45, 8.41, "village", "Gonzalo Vásquez"),
+    f(-84.92, 9.92, "village", "Paquera"), f(-77.84, 2.68, "village", "Guapi"), f(-13.83, 28.86, "suburb", "Yaiza"),
+  ];
+  const fetcher = (async () => new Response(JSON.stringify({ features }), { status: 200 })) as typeof fetch;
+  const { places } = await searchPlacesDetailed("Playa Blanca", riga, { fetcher });
+  assert.ok(places.length, "nothing came back");
+  assert.equal(places[0].lat, 28.86, `led with ${places[0].label}`);
+});

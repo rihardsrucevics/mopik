@@ -178,6 +178,9 @@ function distanceKm(home: { lat: number; lon: number }, [lon, lat]: [number, num
  * name is a deliberate answer, so it is kept however far away; ranking still
  * puts it after anything near with the same standing.
  */
+/** 1 for a hit kept only because its name is exact (beyond `FAR_KM`). */
+const far = (x: { distanceKm: number }) => (x.distanceKm > FAR_KM ? 1 : 0);
+
 export function withinReach(home: { lat: number; lon: number }, f: { geometry: { coordinates: [number, number] }; properties: { name?: string; street?: string } }, query: string): boolean {
   if (distanceKm(home, f.geometry.coordinates) <= FAR_KM) return true;
   const name = f.properties.name ?? "";
@@ -310,7 +313,13 @@ export async function searchPlacesDetailed(q: string, home = DEFAULT_HOME, opts:
     // The exact name goes before all of that (2026-10-06): typing "Veclodēni"
     // returned eight fuzzy hamlets — Veclodiņi, Vecaudēni… — and the
     // farmstead actually called Veclodēni fell off the end of the list.
-    .sort((a, b) => a.exact - b.exact || a.group - b.group || b.rank - a.rank || a.distanceKm - b.distanceKm)
+    //
+    // Beyond `FAR_KM` (only exact names get there, see `withinReach`) the
+    // nearest comes first instead (2026-12-01): every "Playa Blanca" in the
+    // world is an exact match, and by rank Lanzarote's — a suburb — lost to
+    // eight villages in Cuba, Mexico and Colombia and fell off the list.
+    .sort((a, b) => a.exact - b.exact || far(a) - far(b) || a.group - b.group
+      || (far(a) ? a.distanceKm - b.distanceKm : b.rank - a.rank || a.distanceKm - b.distanceKm))
     .filter((x) => {
       const k = `${x.label}|${x.lat.toFixed(4)}|${x.lon.toFixed(4)}`;
       if (seen.has(k)) return false;
