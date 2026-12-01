@@ -48,6 +48,11 @@ MAX_RUNNING_TIME="300"
 JAVA_HEAP="1024M"
 # Europe: W15..E45, N35..N70 on BRouter's 5-degree grid.
 LON_MIN=-15; LON_MAX=45; LAT_MIN=35; LAT_MAX=70
+# Atlantic islands south of N35 that riders ride: the Canaries (W15_N25
+# Lanzarote/Fuerteventura, W20_N25 Gran Canaria and the western islands) and
+# Madeira (W20_N30). Without them every route there failed with "datafile
+# W15_N25.rd5 not found" (2026-12-01). The Azores (W30_N35) are not here yet.
+EXTRA_TILES="W15_N25 W20_N25 W20_N30"
 
 DOMAIN=""
 TOKEN=""
@@ -110,6 +115,15 @@ for (( lon=LON_MIN; lon<=LON_MAX; lon+=5 )); do
       rm -f "${target}.part"
     fi
   done
+done
+for t in $EXTRA_TILES; do
+  target="$INSTALL_DIR/segments4/${t}.rd5"
+  [[ -s "$target" ]] && continue
+  if curl -fsSL -C - -o "${target}.part" "${SEGMENTS_URL}/${t}.rd5" 2>/dev/null; then
+    mv "${target}.part" "$target"; echo "    ${t}.rd5"
+  else
+    rm -f "${target}.part"
+  fi
 done
 echo "==> Segments: $(ls -1 "$INSTALL_DIR"/segments4/*.rd5 2>/dev/null | wc -l) files, $(du -sh "$INSTALL_DIR/segments4" | cut -f1)"
 

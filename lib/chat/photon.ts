@@ -166,6 +166,25 @@ function distanceKm(home: { lat: number; lon: number }, [lon, lat]: [number, num
 }
 
 /**
+ * Keep a search hit? Anything with a name within `FAR_KM` of the bias point,
+ * and beyond it only a place whose name IS what was typed.
+ *
+ * The cut-off exists for the far-flung namesakes a Latvian case form drags in
+ * — "Cēsīm" → CESIM in Cuba, "Tukumu" → Tukumunga in Papua New Guinea — none
+ * of which is spelled the way the rider typed it. But it also hid every real
+ * place more than 2500 km from the rider: planning Lanzarote from Latvia,
+ * "Arrecife" and "Playa Blanca" found nothing and "Teguise" offered Telise in
+ * Estonia (measured 2026-12-01; Lanzarote is ~4300 km from Rīga). An exact
+ * name is a deliberate answer, so it is kept however far away; ranking still
+ * puts it after anything near with the same standing.
+ */
+export function withinReach(home: { lat: number; lon: number }, f: { geometry: { coordinates: [number, number] }; properties: { name?: string; street?: string } }, query: string): boolean {
+  if (distanceKm(home, f.geometry.coordinates) <= FAR_KM) return true;
+  const name = f.properties.name ?? "";
+  return !!name && fold(name) === fold(query);
+}
+
+/**
  * Answers kept per query and bias point. **Only real answers go in** (bug
  * found 2026-09-28: a Photon timeout used to be cached as an empty list and
  * served for ten minutes — "nothing found" for Sigulda until the server
@@ -248,9 +267,7 @@ export async function searchPlacesDetailed(q: string, home = DEFAULT_HOME, opts:
 
   const seen = new Set<string>();
   const places: PlaceSuggestion[] = features
-    // Anything with a name, anywhere — except the far-flung namesakes that a
-    // Latvian case form drags in ("Cēsīm" → Ćesim, Bosnia).
-    .filter((f) => (f.properties.name || f.properties.street) && distanceKm(home, f.geometry.coordinates) <= FAR_KM)
+    .filter((f) => (f.properties.name || f.properties.street) && withinReach(home, f, query))
     .flatMap((f) => {
       const kind = kindOf(f.properties);
       if (!kind) return [];
